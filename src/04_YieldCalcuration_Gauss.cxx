@@ -84,6 +84,8 @@ void YieldCalcuration_Gauss(TFile *input_FitResult){
             TDirectory *outTopDir = outfile_Yield->mkdir(topDir->GetName());
             
             std::vector<double> v_pt, v_pt_err, v_omega_yield, v_omega_yield_err, v_phi_yield, v_phi_yield_err;
+            std::vector<double> v_omega_mean, v_omega_mean_err, v_omega_sigma, v_omega_sigma_err;
+            std::vector<double> v_phi_mean, v_phi_mean_err, v_phi_sigma, v_phi_sigma_err;
 
             TIter nextPt(topDir->GetListOfKeys());
             TKey *keyPt;
@@ -122,6 +124,16 @@ void YieldCalcuration_Gauss(TFile *input_FitResult){
                             v_omega_yield_err.push_back(yield.Omega_yield_err);
                             v_phi_yield.push_back(yield.Phi_yield);
                             v_phi_yield_err.push_back(yield.Phi_yield_err);
+
+                            v_omega_mean.push_back(totalfit->GetParameter(3));
+                            v_omega_mean_err.push_back(totalfit->GetParError(3));
+                            v_omega_sigma.push_back(totalfit->GetParameter(4));
+                            v_omega_sigma_err.push_back(totalfit->GetParError(4));
+
+                            v_phi_mean.push_back(totalfit->GetParameter(6));
+                            v_phi_mean_err.push_back(totalfit->GetParError(6));
+                            v_phi_sigma.push_back(totalfit->GetParameter(7));
+                            v_phi_sigma_err.push_back(totalfit->GetParError(7));
                         }
                     }
                 }
@@ -163,6 +175,29 @@ void YieldCalcuration_Gauss(TFile *input_FitResult){
                 delete phi_yield_ptspectrum;
                 delete canvas;
                 delete canvas2;
+
+                auto saveParamGraphAndCanvas = [&](std::vector<double>& y, std::vector<double>& yerr, const char* name, const char* title, const char* ytitle, int color) {
+                    TGraphErrors *gr = new TGraphErrors(v_pt.size(), &v_pt[0], &y[0], &v_pt_err[0], &yerr[0]);
+                    gr->SetName(name);
+                    gr->SetTitle(Form("%s;p_{T} (GeV/c);%s", title, ytitle));
+                    gr->SetMarkerStyle(20);
+                    gr->SetMarkerColor(color);
+                    gr->SetLineColor(color);
+                    gr->Write();
+
+                    TCanvas *c = new TCanvas(Form("%s_canvas", name), title, 800, 600);
+                    c->SetGrid();
+                    gr->Draw("AP");
+                    c->Write();
+                    delete c;
+                    delete gr;
+                };
+
+                saveParamGraphAndCanvas(v_omega_mean, v_omega_mean_err, "omega_mean_ptspectrum", "Omega Mean Mass", "Mean (GeV/c^{2})", kBlue);
+                saveParamGraphAndCanvas(v_omega_sigma, v_omega_sigma_err, "omega_sigma_ptspectrum", "Omega Sigma", "#sigma (GeV/c^{2})", kBlue);
+                
+                saveParamGraphAndCanvas(v_phi_mean, v_phi_mean_err, "phi_mean_ptspectrum", "Phi Mean Mass", "Mean (GeV/c^{2})", kRed);
+                saveParamGraphAndCanvas(v_phi_sigma, v_phi_sigma_err, "phi_sigma_ptspectrum", "Phi Sigma", "#sigma (GeV/c^{2})", kRed);
             }
         }
     }

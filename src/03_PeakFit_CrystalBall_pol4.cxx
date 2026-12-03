@@ -18,6 +18,21 @@
 #include <TFitResultPtr.h>
 #include <TGraphErrors.h>
 
+double gPeakFitCrystalBallPol4OmegaSigmaSeed = 0.020;
+double gPeakFitCrystalBallPol4PhiSigmaSeed = 0.020;
+TString gPeakFitCrystalBallPol4OutputFileName = "PeakFit_CrystalBall_pol4_Results.root";
+
+void SetPeakFitCrystalBallPol4SigmaSeeds(double omegaSigmaSeed, double phiSigmaSeed)
+{
+    if (omegaSigmaSeed > 0.0) gPeakFitCrystalBallPol4OmegaSigmaSeed = omegaSigmaSeed;
+    if (phiSigmaSeed > 0.0) gPeakFitCrystalBallPol4PhiSigmaSeed = phiSigmaSeed;
+}
+
+void SetPeakFitCrystalBallPol4OutputFileName(const char *outputFileName)
+{
+    if (outputFileName && outputFileName[0] != '\0') gPeakFitCrystalBallPol4OutputFileName = outputFileName;
+}
+
 Double_t myFreeFunctionPol4(Double_t *x, Double_t *par)
 {
     // pol4: par[0] + par[1]*x + par[2]*x^2 + par[3]*x^3 + par[4]*x^4
@@ -60,7 +75,8 @@ void Peakfit(TH1 *Sig, double nEvents = -1)
     }
 
     TF1 *omegafitfunc = new TF1("omegafitfunc", "crystalball", splitLow1, splitHigh1);
-    omegafitfunc->SetParameters(SigHistogram->GetMaximum() / 2, 0.78, 0.02, 1.5, 2.0);
+    omegafitfunc->SetParameters(SigHistogram->GetMaximum() / 2, 0.78,
+                                gPeakFitCrystalBallPol4OmegaSigmaSeed, 1.5, 2.0);
     omegafitfunc->SetParLimits(1, 0.75, 0.85);
     omegafitfunc->SetParLimits(2, 0.01, 1.0);
     omegafitfunc->SetParLimits(3, 0.5, 3.0);
@@ -68,7 +84,8 @@ void Peakfit(TH1 *Sig, double nEvents = -1)
     SigHistogram->Fit("omegafitfunc", "RQ");
 
     TF1 *phifitfunc = new TF1("phifitfunc", "crystalball", splitLow2, splitHigh2);
-    phifitfunc->SetParameters(SigHistogram->GetMaximum() / 2, 1.02, 0.02, 1.5, 2.0);
+    phifitfunc->SetParameters(SigHistogram->GetMaximum() / 2, 1.02,
+                              gPeakFitCrystalBallPol4PhiSigmaSeed, 1.5, 2.0);
     phifitfunc->SetParLimits(1, 0.9, 1.1);
     phifitfunc->SetParLimits(2, 0.01, 1.0);
     phifitfunc->SetParLimits(3, 0.5, 3.0);
@@ -186,8 +203,35 @@ void Peakfit(TH1 *Sig, double nEvents = -1)
     delete omegafitfunc; delete phifitfunc; delete totalfit; delete SigOnly; delete fBG_final;
 }
 
+void ProcessRapidityPeakFitTree(TDirectory *inputDir, TDirectory *outputDir)
+{
+    outputDir->cd();
+    TObject *metadata;
+    if ((metadata = inputDir->Get("ymin"))) metadata->Write("ymin");
+    if ((metadata = inputDir->Get("ymax"))) metadata->Write("ymax");
+    if ((metadata = inputDir->Get("sourceDirectory"))) metadata->Write("sourceDirectory");
+    auto *likeSignSig = dynamic_cast<TH1 *>(inputDir->Get("LikeSignSig"));
+    if (likeSignSig) {
+        auto *nEvents = dynamic_cast<TParameter<double> *>(inputDir->Get("nEvents"));
+        Peakfit(likeSignSig, nEvents ? nEvents->GetVal() : -1.);
+        if ((metadata = inputDir->Get("ptrange"))) metadata->Write("ptrange");
+        if ((metadata = inputDir->Get("ptmin"))) metadata->Write("ptmin");
+        if ((metadata = inputDir->Get("ptmax"))) metadata->Write("ptmax");
+        if (nEvents) nEvents->Write("nEvents");
+        return;
+    }
+    TIter next(inputDir->GetListOfKeys());
+    TKey *key;
+    while ((key = static_cast<TKey *>(next()))) {
+        if (TString(key->GetClassName()) != "TDirectoryFile") continue;
+        auto *childInput = static_cast<TDirectory *>(key->ReadObj());
+        auto *childOutput = outputDir->mkdir(childInput->GetName());
+        ProcessRapidityPeakFitTree(childInput, childOutput);
+    }
+}
+
 void PeakFit_CrystalBall_pol4(TFile *input_Sig){
-    TFile *outfile = new TFile("PeakFit_CrystalBall_pol4_Results.root", "RECREATE");
+    TFile *outfile = new TFile(gPeakFitCrystalBallPol4OutputFileName, "RECREATE");
     TIter next(input_Sig->GetListOfKeys());
     TKey *key;
     while ((key = (TKey *)next())) {
@@ -195,6 +239,11 @@ void PeakFit_CrystalBall_pol4(TFile *input_Sig){
             TDirectory *topDir = (TDirectory *)key->ReadObj();
             TString topDirName = topDir->GetName();
             TDirectory *outTopDir = outfile->mkdir(topDirName);
+            outTopDir->cd();
+            TObject *topMetadata;
+            if ((topMetadata = topDir->Get("ymin"))) topMetadata->Write("ymin");
+            if ((topMetadata = topDir->Get("ymax"))) topMetadata->Write("ymax");
+            if ((topMetadata = topDir->Get("sourceDirectory"))) topMetadata->Write("sourceDirectory");
 
             // フィット結果格納用ベクトル
             std::vector<double> v_pt, v_pt_err;
@@ -257,6 +306,13 @@ void PeakFit_CrystalBall_pol4(TFile *input_Sig){
                     if((p = ptDir->Get("ptmin"))) p->Write("ptmin");
                     if((p = ptDir->Get("ptmax"))) p->Write("ptmax");
                 }
+            }
+
+            auto *inputRapiditySlices = dynamic_cast<TDirectory *>(topDir->Get("rapiditySlices"));
+            if (inputRapiditySlices) {
+                auto *outputRapiditySlices = dynamic_cast<TDirectory *>(outTopDir->Get("rapiditySlices"));
+                if (!outputRapiditySlices) outputRapiditySlices = outTopDir->mkdir("rapiditySlices");
+                ProcessRapidityPeakFitTree(inputRapiditySlices, outputRapiditySlices);
             }
 
             // サマリー図の作成

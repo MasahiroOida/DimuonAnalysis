@@ -6,6 +6,7 @@
 #include <TMath.h>
 #include <TStyle.h>
 #include <TLegend.h>
+#include <TGraphErrors.h>
 #include <TFitResult.h>
 #include <iostream>
 #include <vector>
@@ -26,7 +27,42 @@ void SetPlotStyle(TH1D* h, int color, int marker, double size, TString xTitle) {
     h->GetYaxis()->SetLabelSize(0.04);
 }
 
-double GetYieldFromFit(TH1D* h, TString particle, double &yieldErr, TFile* fitFile, TString nameTag) {
+void WriteFitParameterGraphGauss(const std::vector<double>& pt,
+                                 const std::vector<double>& ptErr,
+                                 const std::vector<double>& value,
+                                 const std::vector<double>& valueErr,
+                                 const char* name,
+                                 const char* title,
+                                 const char* yTitle,
+                                 int color) {
+    if (pt.empty()) return;
+
+    TGraphErrors *gr = new TGraphErrors(pt.size(), &pt[0], &value[0], &ptErr[0], &valueErr[0]);
+    gr->SetName(name);
+    gr->SetTitle(title);
+    gr->SetMarkerStyle(20);
+    gr->SetMarkerSize(0.8);
+    gr->SetMarkerColor(color);
+    gr->SetLineColor(color);
+    gr->GetXaxis()->SetTitle("p_{T} (GeV/c)");
+    gr->GetYaxis()->SetTitle(yTitle);
+    gr->Write(name);
+
+    TCanvas *c = new TCanvas(Form("c_%s", name), title, 800, 600);
+    gr->Draw("AP");
+    c->Write(Form("%s_canvas", name));
+    delete c;
+    delete gr;
+}
+
+double GetYieldFromFit(TH1D* h, TString particle, double &yieldErr, TFile* fitFile, TString nameTag,
+                       double *meanOut = nullptr, double *meanErrOut = nullptr,
+                       double *sigmaOut = nullptr, double *sigmaErrOut = nullptr) {
+    if (meanOut) *meanOut = 0;
+    if (meanErrOut) *meanErrOut = 0;
+    if (sigmaOut) *sigmaOut = 0;
+    if (sigmaErrOut) *sigmaErrOut = 0;
+
     if (!h || h->GetEntries() < 10) {
         yieldErr = 0;
         return 0;
@@ -61,6 +97,10 @@ double GetYieldFromFit(TH1D* h, TString particle, double &yieldErr, TFile* fitFi
     if (int(r) == 0 || int(r) == 2) {
         double mean = fitFunc->GetParameter(1);
         double sigma = fitFunc->GetParameter(2);
+        if (meanOut) *meanOut = mean;
+        if (meanErrOut) *meanErrOut = fitFunc->GetParError(1);
+        if (sigmaOut) *sigmaOut = sigma;
+        if (sigmaErrOut) *sigmaErrOut = fitFunc->GetParError(2);
         
         int binLow = h->FindBin(mean - 3 * sigma);
         int binHigh = h->FindBin(mean + 3 * sigma);
@@ -141,9 +181,9 @@ void CalAcceptance_Efficiency_Gauss() {
     std::vector<TString> particles = {"Omega", "Phi"};
     std::vector<TString> categories = {"Generated_All", "Generated_Acc", "Reconstructed"};
     
-    std::vector<double> pt_bin_edges = {0, 0.5, 0.75, 1, 1.5, 2.0, 2.5, 3, 3.5, 4, 4.5, 5, 6, 7, 8, 9, 10};
-    std::vector<double> y_bin_edges;
-    for (double y = -4.0; y <= -2.5; y += 0.25) y_bin_edges.push_back(y);
+    std::vector<double> pt_bin_edges = {0, 0.5, 0.75, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5,
+                                        6.0, 6.5, 7.0, 7.5, 8.0, 8.5, 9.0, 9.5, 10.0};
+    std::vector<double> y_bin_edges = {-3.6, -3.35, -3.10, -2.85, -2.60, -2.50};
 
     for (const auto& particle : particles) {
         TDirectory *partDir = fileOut->mkdir(particle);
@@ -156,6 +196,7 @@ void CalAcceptance_Efficiency_Gauss() {
         TH1D* hGenY = new TH1D(Form("hGenY_%s", particle.Data()), "Gen Y", y_bin_edges.size()-1, &y_bin_edges[0]);
         TH1D* hAccY = new TH1D(Form("hAccY_%s", particle.Data()), "Acc Y", y_bin_edges.size()-1, &y_bin_edges[0]);
         TH1D* hRecY = new TH1D(Form("hRecY_%s", particle.Data()), "Rec Y", y_bin_edges.size()-1, &y_bin_edges[0]);
+        std::vector<double> fitPt, fitPtErr, fitMean, fitMeanErr, fitSigma, fitSigmaErr;
 
         for (size_t i = 0; i < pt_bin_edges.size() - 1; ++i) {
             TString ptRange = Form("Pt_%.2fto%.2f", pt_bin_edges[i], pt_bin_edges[i+1]);
@@ -168,7 +209,16 @@ void CalAcceptance_Efficiency_Gauss() {
                 if (cat.Contains("Generated")) {
                     yield = hMass->IntegralAndError(1, hMass->GetNbinsX(), yieldErr);
                 } else {
-                    yield = GetYieldFromFit(hMass, particle, yieldErr, fileFits, Form("%s_%s_%s", particle.Data(), cat.Data(), ptRange.Data()));
+                    double mean = 0, meanErr = 0, sigma = 0, sigmaErr = 0;
+                    yield = GetYieldFromFit(hMass, particle, yieldErr, fileFits, Form("%s_%s_%s", particle.Data(), cat.Data(), ptRange.Data()), &mean, &meanErr, &sigma, &sigmaErr);
+                    if (cat == "Reconstructed" && yield > 0 && sigma > 0) {
+                        fitPt.push_back(0.5 * (pt_bin_edges[i] + pt_bin_edges[i+1]));
+                        fitPtErr.push_back(0.5 * (pt_bin_edges[i+1] - pt_bin_edges[i]));
+                        fitMean.push_back(mean);
+                        fitMeanErr.push_back(meanErr);
+                        fitSigma.push_back(sigma);
+                        fitSigmaErr.push_back(sigmaErr);
+                    }
                 }
                 
                 if (cat == "Generated_All") { hGenPt->SetBinContent(i+1, yield); hGenPt->SetBinError(i+1, yieldErr); }
@@ -200,6 +250,16 @@ void CalAcceptance_Efficiency_Gauss() {
         partDir->cd();
         hGenPt->Write(); hAccPt->Write(); hRecPt->Write();
         hGenY->Write(); hAccY->Write(); hRecY->Write();
+        WriteFitParameterGraphGauss(fitPt, fitPtErr, fitMean, fitMeanErr,
+                                    Form("MeanMass_%s_Pt", particle.Data()),
+                                    Form("%s mean mass vs p_{T} (Gauss)", particle.Data()),
+                                    "Mean mass (GeV/c^{2})",
+                                    particle == "Omega" ? kBlue : kRed);
+        WriteFitParameterGraphGauss(fitPt, fitPtErr, fitSigma, fitSigmaErr,
+                                    Form("MassWidth_%s_Pt", particle.Data()),
+                                    Form("%s mass width vs p_{T} (Gauss)", particle.Data()),
+                                    "#sigma (GeV/c^{2})",
+                                    particle == "Omega" ? kBlue : kRed);
 
         CalculateRatio1D(hAccPt, hGenPt, Form("Acceptance_%s_Pt", particle.Data()), "Acceptance vs Pt");
         CalculateRatio1D(hRecPt, hAccPt, Form("Efficiency_%s_Pt", particle.Data()), "Efficiency vs Pt");
